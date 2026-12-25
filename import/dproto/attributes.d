@@ -9,10 +9,19 @@ import dproto.serialize;
 import painlesstraits : getAnnotation, hasValueAnnotation;
 import dproto.compat;
 
-import std.traits : isArray;
+import std.range : ElementType;
+import std.traits : isArray, isDynamicArray;
 import std.typecons : Nullable;
 
 alias Identity(alias A) = A;
+
+private template protoWireType(string wireType, T) {
+	// Enum type names are not builtin types; enums are encoded as varints.
+	static if(is(T == enum) || isDynamicArray!T && is(ElementType!T == enum))
+		enum protoWireType = ENUM_SERIALIZATION;
+	else
+		enum protoWireType = wireType;
+}
 
 struct ProtoField
 {
@@ -172,7 +181,7 @@ void serializeField(alias field, R)(ref R r) const
 	}
 
 	enum isPacked = hasValueAnnotation!(field, Packed);
-	enum isPackType = is(fieldType == enum) || fieldData.wireType.isBuiltinType;
+	enum isPackType = protoWireType!(fieldData.wireType, fieldType).isBuiltinType;
 	static if (isPacked && isArray!fieldType && isPackType)
 		alias serializer = serializePackedProto;
 	else
@@ -188,7 +197,7 @@ void putProtoVal(alias __field, R)(auto ref R r, ulong __msgdata)
 	import std.traits : isSomeString, isDynamicArray;
 
 	alias T = typeof(__field);
-	enum wireType = getAnnotation!(__field, ProtoField).wireType;
+	enum wireType = protoWireType!(getAnnotation!(__field, ProtoField).wireType, T);
 	enum isBinString(T) = Identity!(is(T : const(ubyte)[]));
 	static if (isDynamicArray!T && !(isSomeString!T || isBinString!T))
 	{
@@ -269,15 +278,11 @@ void serializeProto(alias fieldData, T, R)(const T data, ref R r)
 void serializePackedProto(alias fieldData, T, R)(const T data, ref R r)
 	if(isProtoOutputRange!R)
 {
-	static assert(fieldData.wireType.isBuiltinType,
+	enum wt = protoWireType!(fieldData.wireType, T);
+	static assert(wt.isBuiltinType,
 			"Cannot have packed repeated message");
 	if(data.length) {
 		dproto.serialize.CntRange cnt;
-		static if(is(T == enum)) {
-			enum wt = ENUM_SERIALIZATION.msgType;
-		} else {
-			enum wt = fieldData.wireType;
-		}
 		foreach (ref e; data)
 			cnt.writeProto!wt(e);
 		toVarint(r, PACKED_MSG_TYPE | (fieldData.fieldNumber << 3));

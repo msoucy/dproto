@@ -1091,3 +1091,36 @@ unittest
 
 }
 
+unittest
+{
+	// Issue #96: packed enum must consume its length-delimited payload
+	mixin ProtocolBufferFromString!`
+	message PackedEnum {
+		enum Kind { NODE = 0; WAY = 1; RELATION = 2; }
+		repeated Kind kinds = 10 [packed = true];
+	}
+	`;
+
+	auto decoded = PackedEnum(cast(ubyte[])[0x52, 0x02, 0x01, 0x01]);
+	assert(decoded.kinds == [PackedEnum.Kind.WAY, PackedEnum.Kind.WAY]);
+}
+
+unittest
+{
+	mixin ProtocolBufferFromString!`
+	message PackedEnum {
+		enum Kind { NODE = 0; WAY = 1; RELATION = 2; }
+		repeated Kind kinds = 10 [packed = true];
+	}
+	`;
+
+	PackedEnum src;
+	src.kinds = [PackedEnum.Kind.WAY, PackedEnum.Kind.RELATION];
+	auto bytes = src.serialize();
+	assert(bytes == [0x52, 0x02, 0x01, 0x02]);
+	assert(PackedEnum(bytes).kinds == src.kinds);
+
+	auto unpacked = PackedEnum(cast(ubyte[])[0x50, 0x01, 0x50, 0x02]);
+	assert(unpacked.kinds == src.kinds);
+}
+
